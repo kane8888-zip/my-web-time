@@ -873,4 +873,303 @@
           closeUnsupported: '浏览器不允许脚本直接关闭此标签页，请手动关闭（Ctrl+W / Cmd+W）。',
           statusOk: (rtt, drift) => `时间源：Cloudflare 边缘 · 延迟约 ${rtt} ms · 与本地设备偏差 ${drift} ms`,
           statusErr: (msg) => '获取服务器时间失败，暂时使用本地设备时间：' + msg,
- 
+ fullscreen: '全屏',
+          exitFullscreen: '退出全屏',
+        },
+        en: {
+          tzLabel: 'Time Zone',
+          langLabel: 'Language',
+          themeLabel: 'Theme',
+          langBtn: 'English',
+          back: 'Back',
+          searchPlaceholder: 'Search the web…',
+          searchLabel: 'Search the web',
+          searchButton: 'Search',
+          closeUnsupported: 'This browser does not allow scripts to close the tab. Please close it manually (Ctrl+W / Cmd+W).',
+          statusOk: (rtt, drift) => `Source: Cloudflare edge · RTT ~${rtt} ms · offset vs local ${drift} ms`,
+          statusErr: (msg) => 'Failed to fetch server time, using local device time: ' + msg,
+          fullscreen: 'Fullscreen',
+          exitFullscreen: 'Exit fullscreen',
+        },
+      };
+
+      let serverTimeBase = null;
+      let localTimeBase = null;
+      let drift = 0;
+      let selectedKey = 'beijing';
+      let lang = 'zh';
+      let theme = 'white';
+      let lastStatus = null;
+
+      const mainTimeEl = document.getElementById('mainTime');
+      const mainDateEl = document.getElementById('mainDate');
+      const mainLabelEl = document.getElementById('mainLabel');
+      const statusEl = document.getElementById('status');
+      const tzSelect = document.getElementById('timezoneSelect');
+      const langSelect = document.getElementById('langSelect');
+      const lblTz = document.getElementById('lblTz');
+      const lblLang = document.getElementById('lblLang');
+      const lblTheme = document.getElementById('lblTheme');
+      const themeRow = document.getElementById('themeRow');
+      const fullscreenBtn = document.getElementById('fullscreenBtn');
+      const topLangBtn = document.getElementById('topLangBtn');
+      const topLangText = document.getElementById('topLangText');
+      const backBtn = document.getElementById('backBtn');
+      const backText = document.getElementById('backText');
+      const closeHint = document.getElementById('closeHint');
+      const settingsBtn = document.getElementById('settingsBtn');
+      const settingsPanel = document.getElementById('settingsPanel');
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      const searchForm = document.getElementById('searchForm');
+      const searchInput = document.getElementById('searchInput');
+      const searchBtn = document.getElementById('searchBtn');
+
+      function getSelectedCity() {
+        return CITIES.find(c => c.key === selectedKey) || CITIES[0];
+      }
+
+      function getUtcOffset(tz, date = new Date()) {
+        const parts = new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          timeZoneName: 'shortOffset',
+        }).formatToParts(date);
+        const tzPart = parts.find(p => p.type === 'timeZoneName');
+        if (!tzPart) return 'UTC';
+        let s = tzPart.value.replace('GMT', 'UTC');
+        s = s.replace(/UTC([+-])0?(\d+)(?::00)?$/, (m, sign, h) => {
+          return h === '0' ? 'UTC' : `UTC${sign}${h}`;
+        });
+        s = s.replace(/UTC([+-])0?(\d+):(\d{2})$/, (m, sign, h, min) => {
+          return `UTC${sign}${h}:${min}`;
+        });
+        return s;
+      }
+
+      function fmtTime(ms, tz, locale) {
+        return new Intl.DateTimeFormat(locale, {
+          timeZone: tz,
+          hour: '2-digit', minute: '2-digit', second: '2-digit',
+          hour12: false,
+        }).format(new Date(ms));
+      }
+
+      function fmtDate(ms, tz, locale) {
+        const parts = new Intl.DateTimeFormat(locale, {
+          timeZone: tz,
+          year: 'numeric',
+          month: 'numeric',
+          day: 'numeric',
+        }).formatToParts(new Date(ms));
+        const get = (type) => (parts.find(p => p.type === type) || {}).value || '';
+        const year = get('year');
+        const month = get('month');
+        const day = get('day');
+        if (locale === 'zh-CN') {
+          return `${year}-${month}-${day}`;
+        }
+        return `${month}-${day}-${year}`;
+      }
+
+      function currentServerTime() {
+        if (serverTimeBase === null) return Date.now();
+        return serverTimeBase + (performance.now() - localTimeBase);
+      }
+
+      function render() {
+        const now = currentServerTime();
+        const locale = lang === 'zh' ? 'zh-CN' : 'en-US';
+        const city = getSelectedCity();
+        mainTimeEl.textContent = fmtTime(now, city.tz, locale);
+        mainDateEl.textContent = fmtDate(now, city.tz, locale);
+        requestAnimationFrame(render);
+      }
+
+      function rebuildTzSelect() {
+        tzSelect.innerHTML = '';
+        CITIES.forEach(c => {
+          const opt = document.createElement('option');
+          opt.value = c.key;
+          const cityName = lang === 'zh' ? c.cityZh : c.cityEn;
+          const offset = getUtcOffset(c.tz);
+          opt.textContent = `${cityName} (${c.colo}) · ${offset}`;
+          if (c.key === selectedKey) opt.selected = true;
+          tzSelect.appendChild(opt);
+        });
+      }
+
+      function updateMainLabel() {
+        const city = getSelectedCity();
+        mainLabelEl.textContent = lang === 'zh' ? city.cityZh : city.cityEn;
+      }
+
+      function applyTheme(t) {
+        theme = t;
+        document.body.className = 'theme-' + t;
+        if (metaTheme) {
+          metaTheme.setAttribute('content', THEME_COLORS[t] || '#f8fafc');
+        }
+        themeRow.querySelectorAll('.theme-swatch').forEach(el => {
+          el.classList.toggle('active', el.dataset.theme === t);
+        });
+        updateThemeTitles();
+      }
+
+      function updateThemeTitles() {
+        const titlesZh = { gray:'灰色', white:'白色', red:'红色', yellow:'黄色', green:'绿色', blue:'浅蓝' };
+        const titlesEn = { gray:'Gray', white:'White', red:'Red', yellow:'Yellow', green:'Green', blue:'Light Blue' };
+        themeRow.querySelectorAll('.theme-swatch').forEach(el => {
+          el.title = lang === 'zh' ? titlesZh[el.dataset.theme] : titlesEn[el.dataset.theme];
+        });
+      }
+
+      function updateFullscreenBtn() {
+        const isFs = !!document.fullscreenElement;
+        fullscreenBtn.textContent = '⛶';
+        fullscreenBtn.title = isFs ? I18N[lang].exitFullscreen : I18N[lang].fullscreen;
+        fullscreenBtn.style.opacity = isFs ? '0.6' : '1';
+      }
+
+      async function toggleFullscreen() {
+        try {
+          if (!document.fullscreenElement) {
+            await document.documentElement.requestFullscreen();
+          } else {
+            await document.exitFullscreen();
+          }
+        } catch (e) {}
+        updateFullscreenBtn();
+      }
+
+      function showCloseHint() {
+        closeHint.textContent = I18N[lang].closeUnsupported;
+        closeHint.classList.add('show');
+        clearTimeout(showCloseHint._t);
+        showCloseHint._t = setTimeout(() => {
+          closeHint.classList.remove('show');
+        }, 3000);
+      }
+
+      function tryCloseTab() {
+        try { window.close(); } catch (e) {}
+        setTimeout(() => {
+          if (!document.hidden && !window.closed) {
+            showCloseHint();
+          }
+        }, 200);
+      }
+
+      function applyLang() {
+        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+        document.title = lang === 'zh' ? '全球时钟' : 'World Clock';
+
+        lblTz.textContent = I18N[lang].tzLabel;
+        lblLang.textContent = I18N[lang].langLabel;
+        lblTheme.textContent = I18N[lang].themeLabel;
+        topLangText.textContent = I18N[lang].langBtn;
+        topLangBtn.title = lang === 'zh' ? 'Switch to English' : '切换到中文';
+        backText.textContent = I18N[lang].back;
+        backBtn.title = I18N[lang].back;
+
+        searchInput.placeholder = I18N[lang].searchPlaceholder;
+        searchInput.setAttribute('aria-label', I18N[lang].searchLabel);
+        searchBtn.title = I18N[lang].searchButton;
+        searchBtn.setAttribute('aria-label', I18N[lang].searchButton);
+
+        langSelect.value = lang;
+
+        rebuildTzSelect();
+        updateMainLabel();
+        updateThemeTitles();
+        updateFullscreenBtn();
+
+        if (lastStatus && lastStatus.type === 'ok') {
+          statusEl.textContent = I18N[lang].statusOk(lastStatus.rtt, lastStatus.drift);
+        } else if (lastStatus && lastStatus.type === 'err') {
+          statusEl.textContent = I18N[lang].statusErr(lastStatus.msg);
+        }
+      }
+
+      async function syncTime() {
+        // IE 没有 fetch，直接跳过，用本地时间
+        if (typeof fetch === 'undefined') {
+          statusEl.textContent = '当前浏览器不支持服务器对时，使用本地时间。';
+          return;
+        }
+        try {
+          const t0 = performance.now();
+          const res = await fetch('/api/time', { cache: 'no-store' });
+          const t1 = performance.now();
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const rtt = t1 - t0;
+          serverTimeBase = data.serverTime + rtt / 2;
+          localTimeBase = performance.now();
+          drift = serverTimeBase - Date.now();
+          lastStatus = { type: 'ok', rtt: Math.round(rtt), drift: Math.round(drift) };
+          statusEl.textContent = I18N[lang].statusOk(lastStatus.rtt, lastStatus.drift);
+        } catch (e) {
+          serverTimeBase = null;
+          lastStatus = { type: 'err', msg: e.message };
+          statusEl.textContent = I18N[lang].statusErr(e.message);
+        }
+      }
+
+      settingsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        settingsPanel.classList.toggle('open');
+      });
+      document.addEventListener('click', (e) => {
+        if (!settingsPanel.contains(e.target) && e.target !== settingsBtn) {
+          settingsPanel.classList.remove('open');
+        }
+      });
+
+      backBtn.addEventListener('click', tryCloseTab);
+
+      topLangBtn.addEventListener('click', () => {
+        lang = lang === 'zh' ? 'en' : 'zh';
+        applyLang();
+      });
+
+      tzSelect.addEventListener('change', () => {
+        selectedKey = tzSelect.value;
+        updateMainLabel();
+      });
+
+      langSelect.addEventListener('change', () => {
+        lang = langSelect.value;
+        applyLang();
+      });
+
+      themeRow.addEventListener('click', (e) => {
+        const sw = e.target.closest('.theme-swatch');
+        if (sw) applyTheme(sw.dataset.theme);
+      });
+
+      fullscreenBtn.addEventListener('click', toggleFullscreen);
+      document.addEventListener('fullscreenchange', updateFullscreenBtn);
+
+      // 搜索：表单本身以 GET 提交到 Bing（action 里已写好）；
+      // 这里只负责去掉首尾空格、拦截空搜索。
+      searchForm.addEventListener('submit', (e) => {
+        const query = searchInput.value.trim();
+        if (!query) {
+          e.preventDefault();
+          searchInput.focus();
+          return;
+        }
+        searchInput.value = query;
+      });
+
+      applyTheme('white');
+      applyLang();
+      syncTime().then(() => render());
+
+      setInterval(syncTime, 10 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) syncTime();
+      });
+    })();
+  </script>
+</body>
+</html>
